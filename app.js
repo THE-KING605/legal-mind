@@ -102,7 +102,8 @@ var P = {
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5-6 6"/>',
   pdf: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 14h1.5a1.5 1.5 0 0 1 0 3H9v-3zm0 0v5"/>',
   grid: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>',
-  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>'
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3M9 21h6"/>'
 };
 function icon(n, cls) {
   return '<svg class="' + (cls || '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[n] || P.file) + '</svg>';
@@ -195,7 +196,7 @@ function defaultState() {
     fontSize: 15,
     sections: [
       { id: 'years', hidden: false }, { id: 'library', hidden: false }, { id: 'notes', hidden: false },
-      { id: 'exams', hidden: false }, { id: 'plan', hidden: false }, { id: 'settings', hidden: false }
+      { id: 'transcribe', hidden: false }, { id: 'exams', hidden: false }, { id: 'plan', hidden: false }, { id: 'settings', hidden: false }
     ],
     years: [y1, y2, y3, y4],
     notes: [], exams: [], attempts: [],
@@ -370,6 +371,7 @@ var NAV = [
   { id: 'years', label: 'الجامعة', icon: 'layers', hash: '#/years' },
   { id: 'library', label: 'المكتبة', icon: 'book', hash: '#/library' },
   { id: 'assistant', label: 'المساعد', icon: 'sparkle', hash: '#/assistant' },
+  { id: 'transcribe', label: 'مركز التفريغ', icon: 'mic', hash: '#/transcribe' },
   { id: 'notes', label: 'الملاحظات', icon: 'notebook', hash: '#/notes' },
   { id: 'exams', label: 'الاختبارات', icon: 'exam', hash: '#/exams' },
   { id: 'plan', label: 'المخطط', icon: 'calendar', hash: '#/plan' },
@@ -433,6 +435,7 @@ var SECTIONS = {
   years: { t: 'الفرق الدراسية', icon: 'layers', href: '#/years', sub: function () { var n = 0; S.years.forEach(function (y) { n += (y.subjects || []).length; }); return toAr(S.years.length) + ' فرق · ' + toAr(n) + ' مادة'; } },
   library: { t: 'المكتبة القانونية', icon: 'book', href: '#/library', sub: function () { return toAr(LAW_INDEX.length) + ' قانون · ' + toAr(TR_INDEX.length) + ' معاهدة'; } },
   assistant: { t: 'المساعد الذكي', icon: 'sparkle', href: '#/assistant', sub: function () { return 'إجابات بمصادر من مكتبتك'; } },
+  transcribe: { t: 'مركز التفريغ', icon: 'mic', href: '#/transcribe', sub: function () { return 'صوت وفيديو و OCR'; } },
   notes: { t: 'دفتر الملاحظات', icon: 'notebook', href: '#/notes', sub: function () { return toAr(S.notes.length) + ' ملاحظة'; } },
   exams: { t: 'الاختبارات', icon: 'exam', href: '#/exams', sub: function () { return toAr(S.exams.length) + ' اختبار'; } },
   plan: { t: 'المخطط الدراسي', icon: 'calendar', href: '#/plan', sub: function () { var open = S.plan.tasks.filter(function (t) { return !t.done; }).length; return toAr(open) + ' مهمة مفتوحة'; } },
@@ -1513,6 +1516,7 @@ function render() {
     case 'exam-result': out = viewExamResult(p[1], p[2]); break;
     case 'plan': out = viewPlan(); break;
     case 'assistant': out = viewAssistant(); break;
+    case 'transcribe': out = viewTranscribe(); break;
     case 'settings': out = viewSettings(); break;
     case 'phase2': out = viewPhase2(); break;
     default: out = viewHome();
@@ -1645,6 +1649,95 @@ function viewCountryArticle(code, li, ai) {
       });
     }
   };
+}
+
+
+/* ------------------------------------------------------------
+   15c. transcription + OCR (Gemini)
+------------------------------------------------------------ */
+var TR = { busy: false, error: '', text: '', name: '', file: null, subject: '', model: '' };
+function aiGenerateWith(parts, sys) {
+  var models = aiModelList(), i = 0;
+  function attempt() {
+    if (i >= models.length) return Promise.reject({ code: 'nomodel' });
+    var m = models[i++];
+    return fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(m) + ':generateContent?key=' + encodeURIComponent(aiKey()), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: sys }] },
+        contents: [{ role: 'user', parts: parts }],
+        generationConfig: { temperature: 0.1, maxOutputTokens: 4096 }
+      })
+    }).then(function (r) {
+      return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j, model: m }; });
+    }).then(function (res) {
+      if (res.ok) {
+        var txt = '';
+        try { txt = res.j.candidates[0].content.parts.map(function (p) { return p.text || ''; }).join(''); } catch (e) { }
+        if (!txt) throw { code: 'empty', model: m };
+        return { text: txt, model: m };
+      }
+      var msg = ((res.j && res.j.error && res.j.error.message) || '').toLowerCase();
+      if (isModelIssue(res.status, msg)) return attempt();
+      throw { code: (res.status === 400 || res.status === 403) ? 'auth' : (res.status === 429 ? 'quota' : 'http'), status: res.status };
+    }, function () { throw { code: 'net', model: m }; });
+  }
+  return attempt();
+}
+function viewTranscribe() {
+  var subs = allSubjects();
+  var h = '<div class="pagehead"><div class="grow"><div class="h1">مركز التفريغ</div>' +
+    '<div class="sub">صوت أو فيديو أو صورة أو PDF ← نص منظم، يتخزن في المادة.</div></div></div>';
+  if (!aiKey()) {
+    h += '<div class="notice mb12">' + icon('info') + '<div><b>محتاج مفتاح Gemini.</b> نفس المفتاح بتاع المساعد. <button class="btn xs primary" data-act="go" data-href="#/settings">الإعدادات</button></div></div>';
+  }
+  if (TR.error) h += '<div class="notice mb12" style="background:var(--danger-soft)">' + icon('info') + '<div>' + esc(TR.error) + '</div></div>';
+  h += '<div class="card pad mb12"><div class="field"><label for="trSub">المادة</label><select class="select" id="trSub">' +
+    subs.map(function (x) { return '<option value="' + x.subject.id + '"' + (TR.subject === x.subject.id ? ' selected' : '') + '>' + esc(x.subject.name) + '</option>'; }).join('') +
+    '</select></div>';
+  h += '<div class="drop" id="trDrop"><b>' + (TR.file ? esc(TR.file.name) : 'اختر ملفًا أو اسحبه هنا') + '</b>' +
+    '<span>' + (TR.file ? bytes(TR.file.size) + ' · ' + esc(TR.file.type || 'ملف') : 'صوت، فيديو، صورة، أو PDF — حتى ٢٠ م.ب للطلب الواحد') + '</span></div>';
+  h += '<div class="row g8 mt12"><button class="btn sm grow" data-act="tr-pick">' + icon('upload') + 'اختيار ملف</button>' +
+    '<button class="btn sm primary grow" data-act="tr-run"' + (TR.busy || !TR.file ? ' disabled' : '') + '>' + icon('sparkle') + (TR.busy ? 'جارٍ التفريغ…' : 'تفريغ') + '</button></div>';
+  h += '<div class="tiny mt8">الملف بيتبعت لجوجل وقت التفريغ بس، وبيرجع نص من غير أي إضافات. الملف نفسه مش بيتخزن في أي مكان تاني.</div></div>';
+  if (TR.text) {
+    h += '<div class="sec-h"><h2>النص المستخرج</h2><span class="tiny">' + (TR.model ? esc(TR.model) : 'قابل للتعديل') + '</span></div>';
+    h += '<textarea class="textarea" id="trText" style="min-height:40vh;font-size:14.5px">' + esc(TR.text) + '</textarea>';
+    h += '<div class="row g8 mt12"><button class="btn sm primary grow" data-act="tr-save">' + icon('notebook') + 'حفظ كملاحظة في المادة</button>' +
+      '<button class="btn sm" data-act="tr-copy">' + icon('copy') + 'نسخ</button></div>';
+  }
+  return { html: h, bar: bar({ back: true, title: 'مركز التفريغ', sub: 'Gemini · مفتاحك' }), title: 'التفريغ' };
+}
+function trRun() {
+  if (!aiKey()) { TR.error = 'محتاج مفتاح Gemini الأول من الإعدادات.'; render(); return; }
+  if (!TR.file) { TR.error = 'اختر ملفًا الأول.'; render(); return; }
+  if (!navigator.onLine) { TR.error = 'مفيش اتصال بالإنترنت. التفريغ محتاج نت.'; render(); return; }
+  if (TR.file.size > 20 * 1024 * 1024) { TR.error = 'الملف أكبر من ٢٠ م.ب. قسّمه أو اضغطه الأول.'; render(); return; }
+  var sub = $('#trSub'); if (sub) TR.subject = sub.value;
+  TR.busy = true; TR.error = ''; TR.text = ''; render();
+  var fr = new FileReader();
+  fr.onload = function () {
+    var b64 = String(fr.result).split(',')[1] || '';
+    var mime = TR.file.type || 'application/octet-stream';
+    var sys = 'أنت أداة تفريغ واستخراج نصوص. القواعد: (١) لا تضف أي معلومة غير موجودة في الملف ولا تشرح ولا تلخص. (٢) حافظ على ترتيب المحتوى وعناوينه. (٣) لو الملف صوت أو فيديو اكتب النص المنطوق بالعربية الفصحى مع الحفاظ على المصطلحات القانونية كما قيلت، وضع [غير مسموع] عند الغموض. (٤) لو صورة أو PDF استخرج النص كما هو مع الحفاظ على أرقام المواد والعناوين. (٥) لا تخترع أرقام مواد أو مراجع.';
+    aiGenerateWith([
+      { inlineData: { mimeType: mime, data: b64 } },
+      { text: 'فرّغ/استخرج محتوى هذا الملف. ابدأ بسطر «نوع المصدر:» ثم النص.' }
+    ], sys).then(function (res) {
+      TR.busy = false; TR.text = res.text; TR.model = res.model; render();
+    }).catch(function (e) {
+      TR.busy = false;
+      if (e.code === 'auth') TR.error = 'المفتاح غير صالح أو مش مفعّل.';
+      else if (e.code === 'quota') TR.error = 'تجاوزت حد الاستخدام المجاني دلوقتي.';
+      else if (e.code === 'net') TR.error = 'تعذّر الاتصال بالخدمة.';
+      else if (e.code === 'nomodel') TR.error = 'مفيش موديل متاح. راجع اسم الموديل في الإعدادات.';
+      else TR.error = 'التفريغ فشل (' + (e.status || '') + '). جرّب ملف أصغر.';
+      render();
+    });
+  };
+  fr.onerror = function () { TR.busy = false; TR.error = 'تعذّر قراءة الملف من الجهاز.'; render(); };
+  fr.readAsDataURL(TR.file);
 }
 
 /* ------------------------------------------------------------
@@ -1975,6 +2068,22 @@ function onClick(e) {
     /* assistant */
     case 'ai-send': { var ai = $('#aiq'); askAI(ai ? ai.value : ''); if (ai) ai.value = ''; break; }
     case 'ai-ask': askAI(attr(t, 'q')); break;
+    case 'tr-pick': { var ti = $('#trInput'); ti.value = ''; ti.click(); break; }
+    case 'tr-run': trRun(); break;
+    case 'tr-save': {
+      var tt = $('#trText'); var body = tt ? tt.value : TR.text;
+      var subj = TR.subject || (allSubjects()[0] || {}).subject;
+      var sid = subj ? subj.id : '';
+      var sr3 = subjectById(sid);
+      var now = new Date().toISOString();
+      S.notes.push({ id: uid('note'), title: 'تفريغ: ' + (TR.file ? TR.file.name : 'ملف'), body: body, subjectId: sid, yearId: sr3 ? sr3.year.id : '', createdAt: now, updatedAt: now });
+      save(); toast('اتحفظت كملاحظة في المادة'); go('#/notes');
+      break;
+    }
+    case 'tr-copy': {
+      var tv = $('#trText'); if (tv) { tv.select(); try { document.execCommand('copy'); toast('تم النسخ'); } catch (e) { } }
+      break;
+    }
     case 'ai-clear': confirmBox('محادثة جديدة؟', 'هتتحذف الرسائل السابقة من الشاشة.', 'مسح', function () { S.assistant.messages = []; AI.error = ''; save(); render(); }, true); break;
     /* settings */
     case 'key-save': {
@@ -2029,6 +2138,7 @@ function importData(file) {
 ------------------------------------------------------------ */
 function migrate() {
   if (!S.sections || !S.sections.length) S.sections = defaultState().sections;
+  ['transcribe'].forEach(function (sid) { if (!S.sections.some(function (x) { return x.id === sid; })) S.sections.splice(Math.min(4, S.sections.length), 0, { id: sid, hidden: false }); });
   if (!S.settings) S.settings = { geminiKey: '' };
   if (!S.assistant) S.assistant = { messages: [] };
   if (!S.library) S.library = { favs: [], recent: [] };
@@ -2088,6 +2198,15 @@ fileInput.addEventListener('change', function () {
   addFiles(fileInput.files, c.folder || 'root', c.sub);
 });
 document.body.appendChild(fileInput);
+
+var trInput = document.createElement('input');
+trInput.type = 'file'; trInput.id = 'trInput';
+trInput.accept = 'audio/*,video/*,image/*,application/pdf';
+trInput.style.display = 'none';
+trInput.addEventListener('change', function () {
+  if (trInput.files && trInput.files[0]) { TR.file = trInput.files[0]; TR.error = ''; TR.text = ''; render(); }
+});
+document.body.appendChild(trInput);
 
 var importInput = document.createElement('input');
 importInput.type = 'file'; importInput.accept = '.json,application/json'; importInput.id = 'importInput'; importInput.style.display = 'none';
