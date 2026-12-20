@@ -1332,7 +1332,7 @@ function askAI(q) {
 ------------------------------------------------------------ */
 function viewSettings() {
   var key = aiKey();
-  var h = '<div class="pagehead"><div class="grow"><div class="h1">الإعدادات</div><div class="sub">كل حاجة على جهازك — مفيش حساب ولا سيرفر.</div></div></div>';
+  var h = '<div class="pagehead"><div class="grow"><div class="h1">الإعدادات</div><div class="sub">بياناتك بتتخزن على جهازك. الملفات اللي تبعتها للمساعد أو للتفريغ بتروح لجوجل وقت الاستخدام بس.</div></div></div>';
   h += '<div class="card pad mb12"><div class="h3 mb8">المظهر</div><div class="seg" data-seg="theme">' +
     '<button class="' + (S.theme === 'light' ? 'on' : '') + '" data-act="theme-set" data-v="light">نهاري</button>' +
     '<button class="' + (S.theme === 'dark' ? 'on' : '') + '" data-act="theme-set" data-v="dark">ليلي</button></div>' +
@@ -1698,6 +1698,7 @@ function viewTranscribe() {
     '</select></div>';
   h += '<div class="drop" id="trDrop"><b>' + (TR.file ? esc(TR.file.name) : 'اختر ملفًا أو اسحبه هنا') + '</b>' +
     '<span>' + (TR.file ? bytes(TR.file.size) + ' · ' + esc(TR.file.type || 'ملف') : 'صوت، فيديو، صورة، أو PDF — حتى ٢٠ م.ب للطلب الواحد') + '</span></div>';
+  h += '<div class="notice mt12" style="background:var(--warn-soft)">' + icon('info') + '<div>الملف بيتبعت لجوجل وقت التفريغ. على الخطة المجانية جوجل ممكن تستخدم المحتوى لتحسين خدماتها — متبعتش ملفات سرية أو فيها بيانات شخصية.</div></div>';
   h += '<div class="row g8 mt12"><button class="btn sm grow" data-act="tr-pick">' + icon('upload') + 'اختيار ملف</button>' +
     '<button class="btn sm primary grow" data-act="tr-run"' + (TR.busy || !TR.file ? ' disabled' : '') + '>' + icon('sparkle') + (TR.busy ? 'جارٍ التفريغ…' : 'تفريغ') + '</button></div>';
   h += '<div class="tiny mt8">الملف بيتبعت لجوجل وقت التفريغ بس، وبيرجع نص من غير أي إضافات. الملف نفسه مش بيتخزن في أي مكان تاني.</div></div>';
